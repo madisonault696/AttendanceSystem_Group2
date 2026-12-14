@@ -1,5 +1,16 @@
+/*
+ * RAM - Robotics Attendance Management System (CNIT 280, Group 2)
+ * Authors: Madison Ault and Zaire Funches | License: Apache License 2.0
+ *
+ * public/app.js is the presentation tier (Module diagram: "Presentation Interface").
+ * It draws the student and manager screens (GUI design: Student Dashboard and
+ * Manager Dashboard) and calls the API in server.js. Every security rule is also
+ * enforced on the server, so hiding a button here is never the only protection.
+ * Requirement tags (FR-xx, NFR-xxx) are defined in TRACEABILITY.md.
+ */
 'use strict';
 
+// ---- Shared helpers and page state ----
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 let currentUser = null;
@@ -13,12 +24,14 @@ const loginView = $('#loginView');
 const appView = $('#appView');
 const content = $('#content');
 const initials = name => String(name || 'U').trim().split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase();
+// NFR-SEC: escapeHtml stops typed names or emails from running as HTML (prevents XSS).
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const fmtDate = value => value ? new Date(value).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '—';
 const fmtDay = value => value ? new Date(value).toLocaleDateString([], { dateStyle: 'medium' }) : '—';
 const fmtHours = value => `${Number(value || 0).toFixed(2)} h`;
 const localDateValue = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
+// Sends a request to server.js and turns server error messages into JavaScript errors.
 async function api(url, options = {}) {
   const response = await fetch(url, {
     credentials: 'same-origin',
@@ -30,6 +43,7 @@ async function api(url, options = {}) {
   return data;
 }
 
+// NFR-USE: short pop-up message confirming each action (clock in/out, save, export).
 function toast(message, bad = false) {
   const el = $('#toast');
   el.textContent = message;
@@ -38,6 +52,8 @@ function toast(message, bad = false) {
   toastTimer = setTimeout(() => { el.className = 'toast'; }, 3200);
 }
 
+// NFR-USE: shows a spinner and disables the button while a request runs,
+// so an action can't be submitted twice by double-clicking.
 function setBusy(button, busy, label = 'Working…') {
   if (!button) return;
   if (busy) {
@@ -50,6 +66,7 @@ function setBusy(button, busy, label = 'Working…') {
   }
 }
 
+// ---- Switching between the login screen and the app (FR-01, FR-05) ----
 function showLogin() {
   currentUser = null;
   clearInterval(clockTimer);
@@ -72,6 +89,7 @@ function showApp(user) {
   go('dashboard');
 }
 
+// Role-based menu: students and managers see different pages (NFR-SEC; Use case diagram actors).
 function buildNav() {
   const items = currentUser.role === 'Student'
     ? [['dashboard', '⌂', 'Overview'], ['history', '◷', 'My attendance']]
@@ -83,6 +101,8 @@ function buildNav() {
   $$('#nav [data-page]').forEach(button => button.addEventListener('click', () => go(button.dataset.page)));
 }
 
+// Page router. Students can open only Overview and My attendance;
+// managers get Overview, Student accounts, and Attendance reports.
 async function go(page) {
   const allowed = currentUser.role === 'Student' ? ['dashboard', 'history'] : ['dashboard', 'students', 'reports'];
   if (!allowed.includes(page)) page = 'dashboard';
@@ -103,6 +123,7 @@ async function go(page) {
   }
 }
 
+// ---- Reusable UI pieces: page headings, stat cards, status labels, table rows ----
 function pageHeading(title, subtitle, action = '') {
   return `<div class="page-heading"><div><span class="eyebrow">${currentUser.role === 'Manager' ? 'MANAGER WORKSPACE' : 'STUDENT WORKSPACE'}</span><h1>${title}</h1><p>${subtitle}</p></div>${action}</div>`;
 }
@@ -130,6 +151,10 @@ function emptyRow(columns, message = 'No records to display yet.') {
   return `<tr><td colspan="${columns}" class="empty-state"><div class="empty-icon">◷</div>${message}</td></tr>`;
 }
 
+// ===== STUDENT DASHBOARD (GUI design: Student Dashboard) =====
+// FR-02, FR-03, FR-04: total hours, current session, Clock in/out button, recent attendance.
+// Only the button that matches the current state is shown (State machine: Not Clocked In
+// vs Clocked In), so clocking in or out takes one click (NFR-USE).
 async function studentDashboard() {
   const data = await api('/api/student/summary');
   const firstName = currentUser.name.trim().split(/\s+/)[0];
@@ -152,11 +177,13 @@ async function studentDashboard() {
   $('#todayDate').textContent = new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
   const tick = () => { const clock = $('#liveClock'); if (clock) clock.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }); };
   tick(); clearInterval(clockTimer); clockTimer = setInterval(tick, 1000);
+  // FR-02: Clock in button -> POST /api/attendance/clock-in (Sequence diagram).
   $('#clockIn')?.addEventListener('click', async event => {
     const button = event.currentTarget; setBusy(button, true, 'Clocking in…');
     try { const result = await api('/api/attendance/clock-in', { method: 'POST', body: '{}' }); toast(result.message); await studentDashboard(); }
     catch (error) { toast(error.message, true); setBusy(button, false); }
   });
+  // FR-02 + FR-03: Clock out button -> POST /api/attendance/clock-out; shows the hours the server calculated.
   $('#clockOut')?.addEventListener('click', async event => {
     if (!confirm('Clock out of your current attendance session?')) return;
     const button = event.currentTarget; setBusy(button, true, 'Clocking out…');
@@ -166,6 +193,7 @@ async function studentDashboard() {
   $('#allHistory').addEventListener('click', () => go('history'));
 }
 
+// ===== STUDENT HISTORY (FR-04: View personal attendance history) =====
 async function studentHistory() {
   const data = await api('/api/attendance/mine');
   const completed = data.records.filter(record => record.status === 'Completed');
@@ -183,6 +211,8 @@ async function studentHistory() {
   $('#historyFilter').addEventListener('change', render); render();
 }
 
+// ===== MANAGER DASHBOARD (GUI design: Manager Dashboard; FR-06) =====
+// Shows active students, completed hours, and who is clocked in right now.
 async function managerDashboard() {
   const [studentData, reportData] = await Promise.all([api('/api/manager/students'), api('/api/manager/reports')]);
   const students = studentData.students;
@@ -208,6 +238,8 @@ async function managerDashboard() {
   $('#manageStudents').addEventListener('click', () => go('students'));
 }
 
+// ===== STUDENT ACCOUNTS (FR-06: Manage student accounts) =====
+// Student directory with search and an account-status filter.
 async function studentManagement() {
   const data = await api('/api/manager/students');
   studentsCache = data.students;
@@ -231,6 +263,8 @@ async function studentManagement() {
   render();
 }
 
+// Draws student rows with Edit and Activate/Deactivate buttons
+// (Class diagram Manager.editStudent() and Manager.deactivateStudent()).
 function renderStudentRows(rows) {
   const body = $('#studentRows');
   if (!rows.length) { body.innerHTML = emptyRow(6, 'No student accounts match your search.'); return; }
@@ -251,6 +285,7 @@ function renderStudentRows(rows) {
   }));
 }
 
+// Add/Edit student pop-up form (Class diagram Manager.createStudent() and Manager.editStudent()).
 function openStudentDialog(student = null) {
   const dialog = $('#studentDialog');
   const form = $('#studentForm');
@@ -272,6 +307,8 @@ function closeStudentDialog() { $('#studentDialog').close(); }
 $('#closeStudentDialog').addEventListener('click', closeStudentDialog);
 $('#cancelStudent').addEventListener('click', closeStudentDialog);
 $('#studentDialog').addEventListener('click', event => { if (event.target === $('#studentDialog')) closeStudentDialog(); });
+// Saves the form: POST creates a student, PUT updates one. Server errors
+// (like a duplicate email) are shown inside the form (NFR-INT, NFR-USE).
 $('#studentForm').addEventListener('submit', async event => {
   event.preventDefault();
   const form = event.currentTarget;
@@ -287,6 +324,8 @@ $('#studentForm').addEventListener('submit', async event => {
   finally { setBusy(submit, false); }
 });
 
+// ===== ATTENDANCE REPORTS (FR-06: View individual and program attendance) =====
+// Opens with the last 30 days selected.
 async function reports() {
   const today = new Date();
   const start = new Date(today); start.setDate(start.getDate() - 30);
@@ -300,6 +339,7 @@ async function reports() {
   await loadReport();
 }
 
+// Checks the date range, then asks the server for the report.
 async function loadReport() {
   const from = $('#fromDate').value;
   const to = $('#toDate').value;
@@ -317,6 +357,7 @@ async function loadReport() {
   finally { if (button) setBusy(button, false); }
 }
 
+// Draws the report totals and table. Search and status filters run in the browser.
 function renderReport(data) {
   const records = data.records;
   const completed = records.filter(record => record.status === 'Completed');
@@ -341,6 +382,7 @@ function renderReport(data) {
   render();
 }
 
+// Downloads the current report as a CSV file (extra feature beyond the MVP requirements).
 function exportCSV(records) {
   const rows = [['Student', 'Email', 'Student Number', 'Clock In', 'Clock Out', 'Hours', 'Status'], ...records.map(record => [record.name, record.email, record.student_number || '', record.clock_in, record.clock_out || '', record.total_hours ?? '', record.status])];
   const csv = rows.map(row => row.map(value => `"${String(value ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
@@ -351,6 +393,7 @@ function exportCSV(records) {
   toast('Attendance report exported as CSV.');
 }
 
+// ===== LOGIN FORM (FR-01 student login, FR-05 manager login) =====
 $('#loginForm').addEventListener('submit', async event => {
   event.preventDefault();
   const form = event.currentTarget;
@@ -364,6 +407,7 @@ $('#loginForm').addEventListener('submit', async event => {
   finally { setBusy(button, false); }
 });
 
+// NFR-USE: Show/Hide password toggle.
 $('#togglePassword').addEventListener('click', () => {
   const input = $('#loginPassword');
   const showing = input.type === 'password';
@@ -372,6 +416,7 @@ $('#togglePassword').addEventListener('click', () => {
   $('#togglePassword').setAttribute('aria-label', showing ? 'Hide password' : 'Show password');
 });
 
+// Demo buttons fill in a sample student or manager account (classroom demo only).
 $$('[data-demo]').forEach(button => button.addEventListener('click', () => {
   const manager = button.dataset.demo === 'manager';
   $('#loginEmail').value = manager ? 'manager@ram.local' : 'student@ram.local';
@@ -380,12 +425,14 @@ $$('[data-demo]').forEach(button => button.addEventListener('click', () => {
   $('#loginPassword').focus();
 }));
 
+// Log out (Use case: Log out).
 $('#logoutBtn').addEventListener('click', async () => {
   try { await api('/api/logout', { method: 'POST', body: '{}' }); }
   catch (error) { toast(error.message, true); }
   finally { showLogin(); }
 });
 
+// On page load, stay logged in if the session is still valid; otherwise show the login screen.
 (async () => {
   try { const data = await api('/api/me'); showApp(data.user); }
   catch { showLogin(); }
