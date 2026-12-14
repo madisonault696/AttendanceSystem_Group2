@@ -107,6 +107,13 @@ ram-prototype/
 - No email delivery, password reset, payroll, mobile interface, or geolocation is included.
 - Back up `data/ram.sqlite` before deleting or replacing the project folder.
 
+
+## Documentation and license
+
+- `TRACEABILITY.md` maps every functional and non-functional requirement, and every design diagram, to the code that implements it.
+- Licensed under the Apache License 2.0. Copyright 2026 Madison Ault and Zaire Funches.
+
+
 ## Presentation resources
 
 See `presentation/diagrams.md` for editable Mermaid diagrams and `presentation/slide-outline.md` for the recommended slide sequence. Capture screenshots from the running application rather than using generic UI images.
